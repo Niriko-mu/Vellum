@@ -162,8 +162,22 @@ CI 直接读这里的 `+N`，不再用 Actions 的 run number（它按仓库计�
 
 | 工作流 | 触发 | 作用 |
 |--------|------|------|
-| `.github/workflows/build.yml` | 手动 | 测试 + 构建 APK/AAB |
+| `.github/workflows/build.yml` | 手动 | 选架构打包，可选存草稿 / 发 Release / 打 tag |
 | `.github/workflows/release.yml` | 手动或推送 `v*` tag | 打 tag、按 ABI 构建并发布 GitHub Release |
+
+手动打包：**Actions → Build → Run workflow**。
+
+| 输入 | 说明 |
+|------|------|
+| 构建类型 | `apk` / `appbundle` / `both` |
+| ABI 架构 | `arm64-v8a`、`armeabi-v7a`、`x86_64`、`universal`，或 `all`（三个架构 + 通用包） |
+| GitHub Release | `none` 只上传构建产物；`draft` 存草稿；`publish` 正式发布 |
+| tag | 留空则用 `v` + pubspec 版本；草稿允许与版本不一致，正式发布必须一致 |
+| create_tag | 额外创建并推送 git tag（用 `GITHUB_TOKEN` 推送不会再次触发 release.yml） |
+| prerelease | 标记为预发布（仅 `publish` 生效） |
+| skip_tests | 跳过 analyze 与测试 |
+
+产物在运行页面的 Artifacts 里下载（`vellum-build-<run>`），文件名已归一化成 `Vellum-V<版本>-<abi>.apk`，可以直接拖进 Release 或手动安装。
 
 Release 会产出 3 个按 ABI 拆分的 APK（`--split-per-abi`）加 1 个 universal 包，并统一重命名为上表的名字。
 
