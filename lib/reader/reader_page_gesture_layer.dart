@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 /// Thin gesture boundary for the reading surface.
@@ -29,4 +30,31 @@ class ReaderGestureLayer extends StatelessWidget {
         onPointerUp: onPointerUp,
         child: child,
       );
+}
+
+/// Shifts the reading surface by the paper's edge give-way.
+///
+/// Used at the first and last page, where there is no page to turn: the sheet
+/// bends under the finger and springs back, so a boundary is something the
+/// reader can feel instead of a gesture that silently did nothing. Only a
+/// transform changes per frame — [child] is passed through [AnimatedBuilder]
+/// so the page subtree is never rebuilt.
+class ReaderEdgeSlide extends StatelessWidget {
+  const ReaderEdgeSlide({required this.offset, required this.child, super.key});
+
+  /// Horizontal give-way in logical pixels, signed.
+  final ValueListenable<double> offset;
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: offset,
+    child: child,
+    builder: (context, child) {
+      final dx = offset.value;
+      if (dx == 0) return child!;
+      return Transform.translate(offset: Offset(dx, 0), child: child);
+    },
+  );
 }

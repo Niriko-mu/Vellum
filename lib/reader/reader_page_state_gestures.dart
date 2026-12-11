@@ -12,6 +12,7 @@ import '../services/tts_text.dart' show sentenceAt;
 import 'reader_page_state.dart';
 import 'reader_page_state_pagination.dart';
 import 'reader_page_state_surface_rendering.dart';
+import 'reader_page_turn.dart';
 import '../theme/app_motion.dart';
 
 extension ReaderPageGestures on ReaderPageState {
@@ -43,11 +44,15 @@ extension ReaderPageGestures on ReaderPageState {
     if (down == null) return;
     // Only treat a clear intentional slide as "dismiss chrome". A 18px
     // threshold made every careful tap near a button feel broken.
+    //
+    // The dismissal itself is deferred to the release: hiding the menu rebuilds
+    // the whole reader (menu, chrome, body), and doing that on a pointer move
+    // dropped the first frames of the turn that same move had just started.
     if (showControls) {
       final dx = event.position.dx - down.dx;
       final dy = event.position.dy - down.dy;
       if (dx * dx + dy * dy > 72 * 72) {
-        refresh(() => showControls = false);
+        chromeDismissPending = true;
       }
     }
     final atTop =
@@ -81,6 +86,9 @@ extension ReaderPageGestures on ReaderPageState {
         !slideBusy) {
       updateDragTurn(dx);
     }
+    // No page in that direction: the paper gives way instead of ignoring the
+    // hand, so the boundary is a boundary the reader can feel.
+    if (!dragTurn) updateEdgePull(dx);
     // Bookmark pull is vertical; a turn drag must not also rebuild the page
     // for a meaningless `pullDownDistance` tick (that was drag stutter).
     if (dragTurn || bookmarkPullInProgress) return;
@@ -115,7 +123,11 @@ extension ReaderPageGestures on ReaderPageState {
   /// made the turn stutter mid-drag. Only the start/reverse paths need a
   /// rebuild, to mount or retarget the overlay.
   void updateDragTurn(double dx) {
-    const intent = 10.0;
+    // 无动画 has nothing to follow. The swipe jumps on release through the
+    // ordinary tap path; painting a cover turn here would contradict the style
+    // the reader chose.
+    if (pageTurnStyle == PageTurnStyle.none) return;
+    const intent = ReaderPageTurn.intent;
     if (!dragTurn) {
       if (dx.abs() < intent) return;
       var totalPages = pageCount;
@@ -136,6 +148,8 @@ extension ReaderPageGestures on ReaderPageState {
         pager.paginateUntilPages(to + 2);
       }
       coverAnim.stop();
+      // A turn starting after an edge pull takes the edge back at once.
+      edgeAnim.value = 0;
       dragTurn = true;
       dragCommitted = false;
       dragFromPage = from;
@@ -173,11 +187,17 @@ extension ReaderPageGestures on ReaderPageState {
       dragLastTravel = travel;
       refresh(() {});
     }
-    final p = (travel / span).clamp(0.0, 1.0);
+    final p = ReaderPageTurn.progressFor(travel, span);
     final now = DateTime.now().microsecondsSinceEpoch;
     final dt = (now - dragLastMicros) / 1e6;
-    if (dt > 0) {
-      dragVelocity = (travel - dragLastTravel) / dt;
+    // Two move events can arrive in the same frame, making dt ~0 and the
+    // instantaneous speed meaningless. Such a sample would decide a page turn
+    // on its own; keep the previous estimate instead. The low-pass keeps one
+    // jittery event from flipping the release either.
+    if (dt >= .004) {
+      final instant = (travel - dragLastTravel) / dt;
+      dragVelocity = (dragVelocity + instant * 2) / 3;
+      dragVelocity = dragVelocity.clamp(-12000.0, 12000.0);
     }
     dragLastTravel = travel;
     dragLastMicros = now;
@@ -200,54 +220,41 @@ extension ReaderPageGestures on ReaderPageState {
     coverToPage = null;
   }
 
-  /// Release a finger-driven turn: finish past ~38% (or a fast flick),
-  /// otherwise spring back. Always settles — never parks the overlay
+  /// Releases a finger-driven turn: finish past the commit threshold (or a
+  /// flick), otherwise spring back. Always settles — never parks the overlay
   /// mid-screen.
-  /// How long after the last move a finger counts as stationary. A flick is a
-  /// release while still moving; a pause longer than this is a decision to stay.
-  static const double _dragVelocityWindow = .12;
-
   void endDragTurn() {
     if (!dragTurn) return;
     final from = dragFromPage;
     final to = dragToPage;
     final progress = dragProgress;
     // Velocity is sampled per move event, so a finger that travelled fast and
-    // then stopped before lifting still reports the old speed. Trusting it turns
-    // the page under a reader who deliberately parked it. A pause longer than
-    // this window means the finger is stationary, whatever the last sample said.
+    // then stopped before lifting still reports the old speed. The decision
+    // helper drops a sample older than its stale window: a parked page stays.
     final sinceMove =
         (DateTime.now().microsecondsSinceEpoch - dragLastMicros) / 1e6;
-    final velocityTravel = sinceMove >= _dragVelocityWindow
-        ? 0.0
-        : dragVelocity;
+    final velocity = dragVelocity;
     dragTurn = false;
     if (from == null || to == null) {
       cancelDragTurn();
+      settleEdge();
       return;
     }
-    final flick = velocityTravel > 700;
-    final commit = progress >= 0.38 || (flick && progress > 0.05);
+    final commit = ReaderPageTurn.commits(
+      progress: progress,
+      velocity: velocity,
+      sinceLastMove: sinceMove,
+    );
     // A committed drag is a page turn like any other.
     if (commit) onPageTurned();
 
-    if (!commit && progress <= 0.01) {
+    if (!commit && progress <= .01) {
       cancelDragTurn();
+      settleEdge();
       refresh(() {
         currentPage = from;
         requestedPage = from;
       });
-      return;
-    }
-
-    if (pageTurnStyle == PageTurnStyle.none && commit) {
-      cancelDragTurn();
-      refresh(() {
-        currentPage = to;
-        requestedPage = to;
-      });
-      jumpToPageExact(to);
-      scheduleSave();
       return;
     }
 
@@ -297,14 +304,17 @@ extension ReaderPageGestures on ReaderPageState {
     // The curve belongs here, not in the overlay. `animateTo` defaults to
     // linear, so omitting it made a released drag glide at constant speed while
     // the tap path eased out — the same page turn with two different motions.
-    // The overlay now reads the raw controller value (see ReaderCoverTurnOverlay)
-    // so the curve is applied exactly once.
+    // The overlay reads the raw controller value (see ReaderCoverTurnOverlay)
+    // so the curve is applied exactly once. The duration follows what is left
+    // to travel, not a fixed budget: a drag released at 90% used to take the
+    // same 250 ms as a tap starting from nothing, which read as the page
+    // hesitating at the moment the finger left.
     coverAnim
         .animateTo(
           end,
-          duration: motionDuration(
-            context,
-            commit ? AppMotion.base : AppMotion.fast,
+          duration: ReaderPageTurn.settleDuration(
+            (end - coverAnim.value).abs(),
+            velocity: velocity,
           ),
           curve: AppMotion.settle,
         )
@@ -324,6 +334,47 @@ extension ReaderPageGestures on ReaderPageState {
         });
   }
 
+  /// Peels the paper's edge when the reader drags toward a page that does not
+  /// exist.
+  ///
+  /// Without this the first and last page were simply deaf: the finger moved,
+  /// nothing moved, and the reader could not tell a boundary from a dropped
+  /// gesture. The give-way is written straight into [edgeAnim], so it costs a
+  /// transform on the page layer instead of a rebuild.
+  void updateEdgePull(double dx) {
+    if (readingMode != ReadingMode.page ||
+        pageTurnStyle == PageTurnStyle.none ||
+        dragTurn ||
+        bookmarkPullInProgress ||
+        coverJumping ||
+        slideBusy ||
+        pageCount <= 0) {
+      return;
+    }
+    if (dx.abs() < ReaderPageTurn.intent) {
+      if (edgeAnim.value != 0) edgeAnim.value = 0;
+      return;
+    }
+    final atStart = currentPage <= 0;
+    final atEnd = currentPage >= pageCount - 1;
+    // Only the direction with no page behind it yields.
+    final travel = dx > 0 ? (atStart ? dx : 0.0) : (atEnd ? dx : 0.0);
+    final next = ReaderPageTurn.edgeOffset(travel);
+    if ((next - edgeAnim.value).abs() > 0.5) edgeAnim.value = next;
+  }
+
+  /// Lets the edge spring back after a release, a cancel, or a new turn.
+  void settleEdge() {
+    if (edgeAnim.value == 0) return;
+    edgeAnim.animateTo(
+      0,
+      duration: ReaderPageTurn.settleDuration(
+        edgeAnim.value.abs() / ReaderPageTurn.edgeMax,
+      ),
+      curve: AppMotion.settle,
+    );
+  }
+
   void handleReaderPointerUp(BuildContext context, PointerUpEvent event) {
     final pressedAt = readerPointerDownAt;
     final pressedPosition = readerPointerDownPosition;
@@ -336,6 +387,12 @@ extension ReaderPageGestures on ReaderPageState {
     final wasDragTurn = dragTurn;
     if (wasDragTurn) {
       endDragTurn();
+    }
+    // A drag that never became a turn still leaves the paper's edge bent.
+    settleEdge();
+    if (chromeDismissPending) {
+      chromeDismissPending = false;
+      if (showControls) refresh(() => showControls = false);
     }
     readerPointerDownAt = null;
     readerPointerDownPosition = null;
@@ -466,7 +523,10 @@ extension ReaderPageGestures on ReaderPageState {
       );
 
   void handleSurfacePageChanged(int index) {
-    if (bookmarkPullInProgress || coverJumping || slideBusy) return;
+    // A finger-driven turn owns the page index until it settles: a jump issued
+    // mid-drag (the anchored window preparing a predecessor) must not be
+    // mistaken for the reader arriving on a new page.
+    if (bookmarkPullInProgress || coverJumping || slideBusy || dragTurn) return;
     onPageTurned();
     refresh(() {
       currentPage = index;

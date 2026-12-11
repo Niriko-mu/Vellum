@@ -20,6 +20,8 @@ void main() {
     required int from,
     required int to,
     required Animation<double> animation,
+    bool slide = false,
+    bool curl = false,
   }) {
     return MaterialApp(
       theme: VellumTheme.forBrightness(Brightness.light),
@@ -41,6 +43,8 @@ void main() {
                       animation: animation,
                       dragTurn: false,
                       dragCommitted: false,
+                      slide: slide,
+                      curl: curl,
                       pageSurface: (context, page) => Center(
                         child: Text('page-$page', key: Key('page-$page')),
                       ),
@@ -139,6 +143,120 @@ void main() {
       // re-applied curve here would show up as a mismatch.
       expect(dx, closeTo(-value, 0.001));
       previous = dx;
+    }
+  });
+
+  testWidgets('a 平移 turn moves both pages as one strip', (tester) async {
+    final controller = AnimationController(
+      vsync: tester,
+      duration: const Duration(milliseconds: 200),
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      host(from: 0, to: 1, animation: controller, slide: true),
+    );
+    await tester.pump();
+
+    controller.value = .25;
+    await tester.pump();
+    expect(
+      translationOf(tester, 'page-0'),
+      closeTo(-.25, .001),
+      reason: 'the outgoing page leaves at its own progress',
+    );
+    expect(
+      translationOf(tester, 'page-1'),
+      closeTo(.75, .001),
+      reason: 'the incoming page follows it in, one width apart',
+    );
+
+    controller.value = 1;
+    await tester.pump();
+    expect(translationOf(tester, 'page-0'), -1);
+    expect(translationOf(tester, 'page-1'), 0);
+  });
+
+  testWidgets('the turn paints its source page, whichever way it goes', (
+    tester,
+  ) async {
+    final controller = AnimationController(
+      vsync: tester,
+      duration: const Duration(milliseconds: 200),
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      host(from: 1, to: 0, animation: controller, curl: true),
+    );
+
+    // A backward curl peels the page the reader is leaving. Handing it the
+    // incoming page swapped the visible page on the first frame of the turn.
+    controller.value = .0005;
+    await tester.pump();
+    expect(find.text('page-1'), findsOneWidget);
+    expect(find.text('page-0'), findsNothing);
+
+    controller.value = .9995;
+    await tester.pump();
+    expect(find.text('page-0'), findsOneWidget);
+    expect(find.text('page-1'), findsNothing);
+  });
+
+  testWidgets('a turn builds each page surface once, not once per frame', (
+    tester,
+  ) async {
+    for (final mode in ['cover', 'curl', 'slide']) {
+      var builds = 0;
+      final controller = AnimationController(
+        vsync: tester,
+        duration: const Duration(milliseconds: 200),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: VellumTheme.forBrightness(Brightness.light),
+          home: MediaQuery(
+            data: const MediaQueryData(size: Size(400, 800)),
+            child: Directionality(
+              textDirection: TextDirection.ltr,
+              child: SizedBox(
+                width: 400,
+                height: 800,
+                child: Stack(
+                  children: [
+                    ReaderCoverTurnOverlay(
+                      fromPage: 0,
+                      toPage: 1,
+                      animation: controller,
+                      dragTurn: true,
+                      dragCommitted: false,
+                      curl: mode == 'curl',
+                      slide: mode == 'slide',
+                      pageSurface: (context, page) {
+                        builds++;
+                        return Center(child: Text('page-$page'));
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(builds, 2, reason: '$mode must build both pages once');
+      for (final value in [.1, .3, .6, .9]) {
+        controller.value = value;
+        await tester.pump();
+      }
+      expect(
+        builds,
+        2,
+        reason:
+            '$mode rebuilt its pages inside the animation builder: every '
+            'frame of the turn re-ran the pagination subtree',
+      );
+      controller.dispose();
+      await tester.pumpWidget(const SizedBox.shrink());
     }
   });
 

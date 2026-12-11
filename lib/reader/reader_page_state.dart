@@ -18,6 +18,7 @@ import 'reader_page_pagination_controller.dart';
 import 'reader_page_paper_controller.dart';
 import 'reader_page_progress_controller.dart';
 import 'reader_page_reading_session.dart';
+import 'reader_page_turn.dart';
 import 'reader_selection.dart';
 import '../pages/tts_settings_page.dart';
 import '../services/tts_client.dart' show TtsException;
@@ -57,7 +58,7 @@ class ReaderPage extends StatefulWidget {
 }
 
 class ReaderPageState extends State<ReaderPage>
-    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
+    with WidgetsBindingObserver, TickerProviderStateMixin {
   late double fontSize;
   late String readerFontFamily;
   late ReaderFontWeight readerFontWeight;
@@ -67,6 +68,13 @@ class ReaderPageState extends State<ReaderPage>
   late ReadingMode readingMode;
   late PageTurnStyle pageTurnStyle;
   late final AnimationController coverAnim;
+
+  /// Edge give-way at the first and last page, in logical pixels.
+  ///
+  /// Separate from [coverAnim] because it is not a turn: there is no page to
+  /// commit, only the paper telling the reader it has reached the end. Driven
+  /// straight from the pointer, so a drag never rebuilds the reader for it.
+  late final AnimationController edgeAnim;
   int? coverFromPage;
   int? coverToPage;
   bool coverJumping = false;
@@ -86,6 +94,11 @@ class ReaderPageState extends State<ReaderPage>
   late final ReaderNotesController notesController;
   String lastSelectedText = '';
   bool showControls = false;
+
+  /// Set while a pointer has slid far enough to mean "dismiss the chrome", but
+  /// deferred to the release: rebuilding the reader mid-drag to hide the menu
+  /// is a full-page frame exactly when the finger is moving fastest.
+  bool chromeDismissPending = false;
   // Listening (听书): playback lives in the app-wide handler; the page
   // only mirrors its state.
   bool listening = false;
@@ -229,6 +242,21 @@ class ReaderPageState extends State<ReaderPage>
       vsync: this,
       // Fanqie's page-turn animation is short enough to feel immediate; a
       // 240ms ease-in-out reads as "waiting for the app" instead of turning.
+      //
+      // The controller itself stays linear: the curve is applied by whoever
+      // starts the animation (a tap, or the settle after a drag), so the two
+      // paths cannot end up with different motions — which is exactly how the
+      // drag used to ease and the tap used to slide at constant speed.
+      duration: const Duration(milliseconds: 200),
+    );
+    edgeAnim = AnimationController(
+      vsync: this,
+      lowerBound: -ReaderPageTurn.edgeMax,
+      upperBound: ReaderPageTurn.edgeMax,
+      // At rest the paper is exactly where it belongs. AnimationController
+      // otherwise starts at lowerBound, which parked the whole page 64 px off
+      // to the left until the first rebound.
+      value: 0,
       duration: const Duration(milliseconds: 200),
     );
     scrollController = ScrollController()
@@ -512,6 +540,7 @@ class ReaderPageState extends State<ReaderPage>
     platform.setKeepScreenOn(false);
     platform.setVolumeKeyPaging(false);
     coverAnim.dispose();
+    edgeAnim.dispose();
     scrollController.dispose();
     pageController.dispose();
     super.dispose();

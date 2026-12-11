@@ -110,6 +110,7 @@ class ReaderCoverTurnOverlay extends StatelessWidget {
     required this.dragCommitted,
     required this.pageSurface,
     this.curl = false,
+    this.slide = false,
     this.backgroundColor = const Color(0xFFFFFFFF),
     super.key,
   });
@@ -118,6 +119,13 @@ class ReaderCoverTurnOverlay extends StatelessWidget {
   /// the same controller, so the drag path, the commit threshold and the settle
   /// curve are shared; only the painting differs.
   final bool curl;
+
+  /// Paint the turn as the whole strip moving (the 平移 style): both pages
+  /// travel together, instead of only the sheet on top.
+  ///
+  /// Same controller and the same commit path as [curl] and the cover turn —
+  /// which is the point: a drag must look like the tap-style the reader chose.
+  final bool slide;
 
   /// The surface behind the curl's mirror; the lifted corner must not show
   /// whatever is behind the reader through it.
@@ -135,18 +143,70 @@ class ReaderCoverTurnOverlay extends StatelessWidget {
     final isNext = toPage > fromPage;
     final movingPage = isNext ? fromPage : toPage;
     final staticPage = isNext ? toPage : fromPage;
+    if (slide) {
+      // Both pages are built once, outside the builder: only their translation
+      // changes while the strip moves.
+      final incoming = RepaintBoundary(
+        key: ValueKey<String>('slide-in-$toPage'),
+        child: pageSurface(context, toPage),
+      );
+      final outgoing = RepaintBoundary(
+        key: ValueKey<String>('slide-out-$fromPage'),
+        child: pageSurface(context, fromPage),
+      );
+      return Positioned.fill(
+        child: IgnorePointer(
+          child: RepaintBoundary(
+            child: ClipRect(
+              child: AnimatedBuilder(
+                animation: animation,
+                builder: (context, _) {
+                  final progress = animation.value;
+                  // A forward turn carries the outgoing page off to the left
+                  // while the next one follows it in from the right; a backward
+                  // turn mirrors both.
+                  final incomingDx = isNext ? 1 - progress : progress - 1;
+                  final outgoingDx = isNext ? -progress : progress;
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      FractionalTranslation(
+                        translation: Offset(incomingDx, 0),
+                        child: incoming,
+                      ),
+                      FractionalTranslation(
+                        translation: Offset(outgoingDx, 0),
+                        child: outgoing,
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     if (curl) {
+      // The curl always peels the page the reader is leaving, whichever way
+      // the turn goes. Handing it the "moving" page instead meant a backward
+      // curl peeled the page that was not even on screen yet: the first frame
+      // swapped the visible page.
+      //
+      // Both pages are built once, outside the builder. Building them inside
+      // re-ran the whole pagination subtree on every frame of the turn, which
+      // is what made 仿真 the only style that visibly dropped frames.
+      final outgoingPage = RepaintBoundary(
+        child: pageSurface(context, fromPage),
+      );
+      final incomingPage = RepaintBoundary(child: pageSurface(context, toPage));
       return Positioned.fill(
         child: IgnorePointer(
           child: AnimatedBuilder(
             animation: animation,
             builder: (context, _) => ReaderPageCurl(
-              outgoing: RepaintBoundary(
-                child: pageSurface(context, movingPage),
-              ),
-              incoming: RepaintBoundary(
-                child: pageSurface(context, staticPage),
-              ),
+              outgoing: outgoingPage,
+              incoming: incomingPage,
               progress: animation.value,
               forward: isNext,
               backgroundColor: backgroundColor,

@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vellum/reader/reader_page_turn.dart';
 
 /// When a released drag commits a page turn.
 ///
@@ -8,20 +9,19 @@ import 'package:flutter_test/flutter_test.dart';
 /// the old speed in the last sample. Trusting it turns the page they meant to
 /// leave alone.
 void main() {
-  /// The decision, mirroring reader_page_state_gestures.endDragTurn.
   bool commits({
     required double progress,
     required double velocity,
     required double sinceLastMove,
-  }) {
-    const window = .12;
-    final effective = sinceLastMove >= window ? 0.0 : velocity;
-    final flick = effective > 700;
-    return progress >= 0.38 || (flick && progress > 0.05);
-  }
+  }) => ReaderPageTurn.commits(
+    progress: progress,
+    velocity: velocity,
+    sinceLastMove: sinceLastMove,
+  );
 
-  test('travelling past 38% commits regardless of speed', () {
+  test('travelling past the commit share commits regardless of speed', () {
     expect(commits(progress: .5, velocity: 0, sinceLastMove: .5), isTrue);
+    expect(commits(progress: .36, velocity: 0, sinceLastMove: .5), isTrue);
   });
 
   test('a short, still turn springs back', () {
@@ -59,6 +59,24 @@ void main() {
       commits(progress: .02, velocity: 5000, sinceLastMove: .016),
       isFalse,
       reason: 'a 2% turn is not a page turn however fast it moved',
+    );
+  });
+
+  test('flicking back cancels even after passing the commit share', () {
+    expect(
+      commits(progress: .7, velocity: -1500, sinceLastMove: .016),
+      isFalse,
+      reason:
+          'the reader pulled the page back on purpose; distance alone must not '
+          'override that',
+    );
+  });
+
+  test('a page already all but gone still turns under a retreat', () {
+    expect(
+      commits(progress: .97, velocity: -1500, sinceLastMove: .016),
+      isTrue,
+      reason: 'past 92% the turn is done; a late nudge cannot un-kill it',
     );
   });
 }

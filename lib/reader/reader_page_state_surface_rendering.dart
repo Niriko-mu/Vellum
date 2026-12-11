@@ -16,6 +16,7 @@ import 'tts_bar.dart';
 import 'reader_page_state.dart';
 import 'reader_page_state_pagination.dart';
 import 'reader_page_state_gestures.dart';
+import 'reader_page_turn.dart';
 import '../theme/app_motion.dart';
 import '../theme/app_shape.dart';
 import '../theme/app_colors.dart';
@@ -143,6 +144,7 @@ extension ReaderPageSurfaceRendering on ReaderPageState {
                       onPointerDown: (event) {
                         readerPointerDownAt = DateTime.now();
                         readerPointerDownPosition = event.position;
+                        chromeDismissPending = false;
                         bookmarkPullInProgress = false;
                         bookmarkPullArmed = false;
                         bookmarkPullHandled = false;
@@ -164,6 +166,7 @@ extension ReaderPageSurfaceRendering on ReaderPageState {
                         selectionHoldTimer?.cancel();
                         readerPointerDownAt = null;
                         readerPointerDownPosition = null;
+                        chromeDismissPending = false;
                         pointerLooksLikeSelection = false;
                         bookmarkPullArmed = false;
                         bookmarkPullHandled = false;
@@ -174,6 +177,7 @@ extension ReaderPageSurfaceRendering on ReaderPageState {
                         if (dragTurn) {
                           endDragTurn();
                         }
+                        settleEdge();
                         if (pullDownDistance != 0) {
                           refresh(() => pullDownDistance = 0);
                         }
@@ -185,8 +189,13 @@ extension ReaderPageSurfaceRendering on ReaderPageState {
                       // The body is the most expensive thing on screen and it
                       // changes only when the page does. Without its own layer,
                       // every chrome fade, progress tick and bookmark hint above
-                      // it repaints the entire text block with it.
-                      child: RepaintBoundary(child: readerSurface()),
+                      // it repaints the entire text block with it. The edge
+                      // give-way wraps that layer from outside, so bending the
+                      // first/last page never rebuilds a paragraph.
+                      child: ReaderEdgeSlide(
+                        offset: edgeAnim,
+                        child: RepaintBoundary(child: readerSurface()),
+                      ),
                     ),
                   ),
                 ),
@@ -198,15 +207,17 @@ extension ReaderPageSurfaceRendering on ReaderPageState {
                     animation: coverAnim,
                     dragTurn: dragTurn,
                     dragCommitted: dragCommitted,
-                    // The PageView still shows [fromPage] underneath and stays
-                    // laid out for the whole turn, so the overlay only has to
-                    // reproduce the *destination*. Rebuilding both pages here was
-                    // triple the paragraph work of an idle page (measured: 2 built
-                    // at rest, 7 during a turn) and is what made a turn hitch.
-                    pageSurface: coverDestinationSurface,
-                    // 仿真 uses the same controller and the same commit path; only
-                    // the painting differs, so a drag feels identical either way.
+                    // Both pages are painted by the overlay. Drawing only the
+                    // destination left a forward turn with an *empty* sheet
+                    // travelling over it: the old page never moved, and 仿真
+                    // peeled a blank curl away. The source page is the one that
+                    // travels forward, so it has to be drawn.
+                    pageSurface: coverPageSurface,
+                    // 仿真 / 平移 use the same controller and the same commit
+                    // path; only the painting differs, so a drag looks like the
+                    // turn style the reader picked either way.
                     curl: pageTurnStyle == PageTurnStyle.curl,
+                    slide: pageTurnStyle == PageTurnStyle.slide,
                     backgroundColor: backgroundFor(context),
                   ),
                 if (eyeCare != ReaderEyeCare.off)
@@ -585,8 +596,9 @@ extension ReaderPageSurfaceRendering on ReaderPageState {
         .animateToPage(
           target,
           // Short and decelerating: a tap-turn must feel immediate. Longer
-          // durations here read as lag, not smoothness.
-          duration: motionDuration(context, AppMotion.fast),
+          // durations here read as lag, not smoothness. Shares the drag
+          // settle's duration so 平移 does not have two different speeds.
+          duration: motionDuration(context, ReaderPageTurn.settleDuration(1)),
           curve: AppMotion.settle,
         )
         .whenComplete(() {
@@ -615,6 +627,7 @@ extension ReaderPageSurfaceRendering on ReaderPageState {
     // Keep PageView on [from] during the overlay so the underlying page does
     // not re-layout mid-animation (avoids visible “reflow” under the cover).
     dragCommitted = false;
+    edgeAnim.value = 0;
     refresh(() {
       requestedPage = to;
     });
@@ -624,12 +637,19 @@ extension ReaderPageSurfaceRendering on ReaderPageState {
       finishCoverTurn(to);
       return;
     }
+    // A tap used to call `forward()`, which runs the controller at constant
+    // speed: the same page turn eased after a drag and slid linearly after a
+    // tap. One curve, applied here, for both.
     coverAnim
-      ..reset()
-      ..forward().whenComplete(() {
-        if (!mounted) return;
-        finishCoverTurn(to);
-      });
+        .animateTo(
+          1,
+          duration: ReaderPageTurn.settleDuration(1 - coverAnim.value),
+          curve: AppMotion.settle,
+        )
+        .whenComplete(() {
+          if (!mounted) return;
+          finishCoverTurn(to);
+        });
   }
 
   void finishCoverTurn(int to) {
@@ -659,14 +679,6 @@ extension ReaderPageSurfaceRendering on ReaderPageState {
         changePage(context, pending);
       }
     });
-  }
-
-  /// Only the destination needs to exist during a turn: the source is already
-  /// painted by the PageView underneath, which keeps the source page laid out
-  /// until [finishCoverTurn] jumps.
-  Widget coverDestinationSurface(BuildContext context, int page) {
-    if (page == coverFromPage) return const SizedBox.expand();
-    return coverPageSurface(context, page);
   }
 
   Widget coverPageSurface(BuildContext context, int page) {
