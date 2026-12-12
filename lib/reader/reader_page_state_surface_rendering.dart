@@ -628,6 +628,12 @@ extension ReaderPageSurfaceRendering on ReaderPageState {
     // not re-layout mid-animation (avoids visible “reflow” under the cover).
     dragCommitted = false;
     edgeAnim.value = 0;
+    // 上一次翻页结束时控制器停在 1。从 1 再 animateTo(1) 是「原地不动」，
+    // 覆盖层只会挂上一帧就跳页 —— 读者看到的就是第二次点击时的那下抽动。
+    // 归零之后再挂覆盖层，第一次画出来的永远是旧页完整覆盖的状态。
+    coverAnim
+      ..stop()
+      ..value = 0;
     refresh(() {
       requestedPage = to;
     });
@@ -643,7 +649,7 @@ extension ReaderPageSurfaceRendering on ReaderPageState {
     coverAnim
         .animateTo(
           1,
-          duration: ReaderPageTurn.settleDuration(1 - coverAnim.value),
+          duration: ReaderPageTurn.settleDuration(1),
           curve: AppMotion.settle,
         )
         .whenComplete(() {
