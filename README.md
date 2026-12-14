@@ -165,6 +165,8 @@ CI 直接读这里的 `+N`，不再用 Actions 的 run number（它按仓库计�
 | `.github/workflows/build.yml` | 手动 | 选架构打包，可选存草稿 / 发 Release / 打 tag |
 | `.github/workflows/release.yml` | 手动或推送 `v*` tag | 打 tag、按 ABI 构建并发布 GitHub Release |
 
+CI 固定使用 Flutter 3.44.9（`build.yml` 与 `release.yml` 里的 `flutter-version`）。别改回 `channel: stable`：上游一旦发新版，`package:flutter/cupertino.dart` 这类导入会被标成弃用（info 级），而 `flutter analyze` 默认把 info 当失败，打包会直接卡在 Analyze 一步。升级 Flutter 时同时改这两处，并在本地跑一遍 `flutter analyze && flutter test`。
+
 手动打包：**Actions → Build → Run workflow**。
 
 | 输入 | 说明 |

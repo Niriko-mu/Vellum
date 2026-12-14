@@ -88,7 +88,11 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          channel: stable
+          # 固定到本机开发/测试用的版本。原来跟 stable 走：上游一发新版，
+          # package:flutter/cupertino.dart 就被标成弃用的 info，而
+          # flutter analyze 默认把 info 当失败，构建直接卡在 Analyze 一步。
+          # 升级 Flutter 时同步改这里和 build.yml。
+          flutter-version: '3.44.9'
           cache: true
 
       - name: Pub get
