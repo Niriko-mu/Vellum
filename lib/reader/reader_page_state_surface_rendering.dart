@@ -401,7 +401,7 @@ extension ReaderPageSurfaceRendering on ReaderPageState {
                   fontSize: fontSize,
                   readerFontWeight: readerFontWeight,
                   lineSpacing: lineSpacing,
-                  background: paper,
+                  background: effectivePaper(context),
                   readingMode: readingMode,
                   pageTurnStyle: pageTurnStyle,
                   brightness: brightness,
@@ -476,7 +476,7 @@ extension ReaderPageSurfaceRendering on ReaderPageState {
                     saveState();
                   },
                   onShowFonts: showFontPicker,
-                  onToggleUiTheme: widget.onToggleUiTheme,
+                  onToggleDayNight: toggleDayNight,
                 ),
               ],
             ),

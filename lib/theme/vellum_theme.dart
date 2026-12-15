@@ -106,6 +106,15 @@ abstract final class VellumTheme {
       surface == readerCharcoal ||
       surface == readerSoftBlack;
 
+  /// Whether [surface] reads as a night paper.
+  ///
+  /// The three night presets are exact colours, but a custom colour can be
+  /// dark too; body ink follows the tone slot, so the surface's luminance is
+  /// the honest test. The bottom-bar 日间/夜间 button uses this to describe and
+  /// flip the *paper*, which does not follow the app theme.
+  static bool isNightReaderPaper(Color surface) =>
+      _isNightPaper(surface) || surface.computeLuminance() < .24;
+
   /// Secondary text on a reader paper (Fanqie `#66000000` body).
   static Color readerMutedInk(Color surface) {
     final ink = readerInkFor(surface);

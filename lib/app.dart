@@ -750,8 +750,6 @@ class _LibraryShellState extends State<LibraryShell>
           activeFontName: widget.activeFontName,
 
           onActivateFont: _activateReaderFont,
-
-          onToggleUiTheme: widget.onCycleTheme,
         ),
       ),
     );

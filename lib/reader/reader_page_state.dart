@@ -41,7 +41,6 @@ class ReaderPage extends StatefulWidget {
   final List<InstalledFont> installedFonts;
   final String activeFontName;
   final Future<void> Function(String)? onActivateFont;
-  final VoidCallback? onToggleUiTheme;
   const ReaderPage({
     required this.book,
     this.initialState = const ReadingState(),
@@ -49,7 +48,6 @@ class ReaderPage extends StatefulWidget {
     this.installedFonts = const [],
     this.activeFontName = '',
     this.onActivateFont,
-    this.onToggleUiTheme,
     super.key,
   });
 
@@ -65,6 +63,9 @@ class ReaderPageState extends State<ReaderPage>
   late ReaderLineSpacing lineSpacing;
   late final ReaderPaperController paperController;
   Color? get background => paperController.background;
+
+  /// Paper the bottom-bar 夜间 button replaced, so 日间 can go back to it.
+  ReaderBackground? _paperBeforeNight;
   late ReadingMode readingMode;
   late PageTurnStyle pageTurnStyle;
   late final AnimationController coverAnim;
@@ -644,10 +645,71 @@ class ReaderPageState extends State<ReaderPage>
   }
 
   Future<void> applyPaper(ReaderBackground value) async {
+    // An explicit paper choice ends a pending 日/夜 pair: 日间 must not jump
+    // back to a paper the reader already moved away from.
+    _paperBeforeNight = null;
     await paperController.apply(value, bookId: bookId);
     if (!mounted) return;
     setState(() {});
     scheduleSave();
+  }
+
+  /// The paper the page is actually showing.
+  ///
+  /// A book without a stored paper follows the app theme through
+  /// [backgroundFor], while [paper] still has a null colour. The menu would
+  /// then paint white over a night page and its 日间/夜间 label would describe
+  /// the app theme instead of the paper. Resolving it here keeps the menu,
+  /// the label and the settings swatches on the same surface.
+  ReaderBackground effectivePaper(BuildContext context) {
+    final surface = backgroundFor(context);
+    if (background != null || paper.usesImage) return paper;
+    return ReaderBackground.customColor(
+      surface.toARGB32(),
+      tone: VellumTheme.isNightReaderPaper(surface)
+          ? BackgroundTone.dark
+          : BackgroundTone.light,
+    );
+  }
+
+  /// Bottom-bar 日间 / 夜间.
+  ///
+  /// It switches the reading paper itself, not the app theme. The paper is a
+  /// reader setting and deliberately does not follow the app theme (see
+  /// VellumTheme.readerAccentFor), so toggling the app theme here changed
+  /// nothing but the button label for any book with a stored paper.
+  ///
+  /// Night remembers the paper it replaced, so 日间 returns to the reader's
+  /// white / sepia / imported image instead of forcing one of them. After a
+  /// restart that memory is gone and day falls back to white.
+  Future<void> toggleDayNight() async {
+    final current = backgroundFor(context);
+    if (!VellumTheme.isNightReaderPaper(current)) {
+      final remembered = background == null
+          ? ReaderBackground.customColor(
+              current.toARGB32(),
+              tone: paper.tone,
+            )
+          : paper;
+      await applyPaper(
+        ReaderBackground.customColor(
+          VellumTheme.readerNight.toARGB32(),
+          tone: BackgroundTone.dark,
+        ),
+      );
+      if (!mounted) return;
+      // applyPaper clears the memory on purpose (any explicit choice ends the
+      // pair); put back the paper we just left for the next 日间 tap.
+      _paperBeforeNight = remembered;
+      return;
+    }
+    await applyPaper(
+      _paperBeforeNight ??
+          ReaderBackground.customColor(
+            VellumTheme.readerWhite.toARGB32(),
+            tone: BackgroundTone.light,
+          ),
+    );
   }
 
   /// Paragraph the listen feature should start from: the one in the middle

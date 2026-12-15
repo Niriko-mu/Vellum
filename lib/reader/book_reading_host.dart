@@ -19,7 +19,6 @@ class BookReadingHost extends StatefulWidget {
     this.installedFonts = const [],
     this.activeFontName = '',
     this.onActivateFont,
-    this.onToggleUiTheme,
     super.key,
   });
 
@@ -30,7 +29,6 @@ class BookReadingHost extends StatefulWidget {
   final List<InstalledFont> installedFonts;
   final String activeFontName;
   final Future<void> Function(String)? onActivateFont;
-  final VoidCallback? onToggleUiTheme;
 
   @override
   State<BookReadingHost> createState() => _BookReadingHostState();
@@ -103,7 +101,6 @@ class _BookReadingHostState extends State<BookReadingHost> {
       installedFonts: widget.installedFonts,
       activeFontName: widget.activeFontName,
       onActivateFont: widget.onActivateFont,
-      onToggleUiTheme: widget.onToggleUiTheme,
     );
     // No floating "原书样式" affordance: switching presentation is a reading
     // preference, not a per-page action, and a button pinned over the text cost

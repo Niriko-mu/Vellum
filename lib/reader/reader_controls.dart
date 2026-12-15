@@ -72,7 +72,7 @@ class ReaderMenu extends StatefulWidget {
     required this.onVolumeKeys,
     required this.onShowFonts,
     this.onDismiss,
-    this.onToggleUiTheme,
+    this.onToggleDayNight,
     this.onListen,
     this.listening = false,
     super.key,
@@ -151,7 +151,11 @@ class ReaderMenu extends StatefulWidget {
 
   /// Preserved font functionality.
   final VoidCallback onShowFonts;
-  final VoidCallback? onToggleUiTheme;
+
+  /// Bottom-bar 日间/夜间: flips the reading paper between its day paper and
+  /// the night preset. The paper does not follow the app theme, so this is
+  /// owned by the reader state rather than by the app shell.
+  final VoidCallback? onToggleDayNight;
 
   @override
   State<ReaderMenu> createState() => _ReaderMenuState();
@@ -668,7 +672,9 @@ class _ReaderMenuState extends State<ReaderMenu>
   }
 
   Widget _actionRow(BuildContext context, Color themeBg) {
-    final isDark = CupertinoTheme.of(context).brightness == Brightness.dark;
+    // The button describes the paper, not the app theme: the paper is what the
+    // tap changes.
+    final isDark = VellumTheme.isNightReaderPaper(themeBg);
     // No inner height: the capsule already fixes this row at capsuleHeight, and
     // a 56 inside a 54 box was a number that never applied.
     return Padding(
@@ -691,7 +697,7 @@ class _ReaderMenuState extends State<ReaderMenu>
             selected: false,
             onTap: () {
               if (_throttled) return;
-              widget.onToggleUiTheme?.call();
+              widget.onToggleDayNight?.call();
             },
           ),
           if (widget.onListen != null)
